@@ -1,0 +1,28 @@
+[project]
+name = "insightify-ai"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Nathan88", email = "nathansantosa07@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi[standard]>=0.168.0",
+    "google-genai>=3.9.0",
+    "langchain>=1.6.0",
+    "langchain-core>=1.9.4",
+    "langchain-google-genai>=4.6.0",
+    "langchain-groq>=1.2.1",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+    "requests>=2.34.2",
+    "streamlit>=1.68.0",
+]
+
+[project.scripts]
+insightify-ai = "insightify_ai:main"
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
