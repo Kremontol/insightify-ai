@@ -50,6 +50,34 @@ html, body, .stApp, [class*="css"], button, input, textarea {
 header[data-testid="stHeader"], #MainMenu, footer { display: none; }
 [data-testid="stMainBlockContainer"] { max-width: 920px; padding: 1.2rem 1rem 4rem; }
 [data-testid="stVerticalBlock"] { gap: 1.1rem; }
+html,
+.stApp,
+[data-testid="stAppViewContainer"],
+[data-testid="stMain"] {
+    scrollbar-gutter: stable;
+}
+.stApp input::placeholder,
+.stApp textarea::placeholder {
+    color: #7b8494 !important;
+    -webkit-text-fill-color: #7b8494 !important;
+    opacity: 1 !important;
+}
+
+.stApp input,
+.stApp textarea {
+    color: #1f2937 !important;
+    -webkit-text-fill-color: #1f2937 !important;
+    caret-color: #1f2937 !important;
+}
+
+.stApp [data-testid="stWidgetLabel"] p {
+    color: #1f2937 !important;
+}
+.stApp [data-testid="stCaptionContainer"],
+.stApp [data-testid="stCaptionContainer"] p {
+    color: #4b5563 !important;
+    opacity: 1 !important;
+}
 
 /* ---- navbar */
 .st-key-navbar {
