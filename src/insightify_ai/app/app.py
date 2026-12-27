@@ -23,7 +23,7 @@ SENT = {
     "netral": {"label": "Neutral", "bg": "#fff6e4", "fg": "#765019", "dot": "#e4ae52", "badge": "orange"},
     "negatif": {"label": "Negative", "bg": "#fff0ef", "fg": "#913e3c", "dot": "#e6817f", "badge": "red"},
 }
-ACCENT = "#2e9871"
+ACCENT = "#0c6759"
 
 st.set_page_config(page_title="Insightify AI", page_icon="🔍", layout="centered")
 
@@ -104,7 +104,19 @@ def show_table(columns, rows, label: str) -> None:
     )
 
 
-def render_sentiment_chart(label_counts: Counter[str], total: int, chart_type: str) -> None:
+def chart_axis_colors(dark: bool) -> dict[str, str | int]:
+    return {
+        "labelColor": "#b7c6d8" if dark else "#4e6073",
+        "titleColor": "#e8eef6" if dark else "#17263c",
+        "gridColor": "#334258" if dark else "#dce5ee",
+        "domainColor": "#617188" if dark else "#bac8d7",
+        "tickColor": "#617188" if dark else "#bac8d7",
+        "labelFontSize": 13,
+        "titleFontSize": 14,
+    }
+
+
+def render_sentiment_chart(label_counts: Counter[str], total: int, chart_type: str, dark: bool) -> None:
     sentiments = list(reversed(SENTIMENTS))
     labels = [sentiment_name(sentiment) for sentiment in sentiments]
     rows = [
@@ -132,7 +144,7 @@ def render_sentiment_chart(label_counts: Counter[str], total: int, chart_type: s
     if chart_type == "Doughnut":
         mark = {
             "type": "arc", "innerRadius": 52, "outerRadius": 76,
-            "stroke": "#fff", "strokeWidth": 1.5,
+            "stroke": "#192638" if dark else "#fff", "strokeWidth": 1.5,
         }
         encoding.update(
             theta={"field": "count", "type": "quantitative"},
@@ -150,15 +162,15 @@ def render_sentiment_chart(label_counts: Counter[str], total: int, chart_type: s
             mark = {"type": "bar"}
             encoding["color"] = color
         else:
-            mark = {"type": "line", "point": True, "color": ACCENT}
+            mark = {"type": "line", "point": True, "color": "#72d4bb" if dark else ACCENT}
             encoding["order"] = {"field": "order", "type": "quantitative"}
 
     chart = {"mark": mark, "encoding": encoding}
     if chart_type == "Doughnut":
         layers = [chart]
         for label, offset, size, weight, fill in (
-            (f"{total:,}", -8, 27, 700, "#172b3a"),
-            ("Reviews", 15, 13, 500, "#506373"),
+            (f"{total:,}", -8, 27, 700, "#e8eef6" if dark else "#172b3a"),
+            ("Reviews", 15, 13, 500, "#b7c6d8" if dark else "#506373"),
         ):
             layers.append(
                 {
@@ -185,12 +197,7 @@ def render_sentiment_chart(label_counts: Counter[str], total: int, chart_type: s
             "background": "transparent",
             "usermeta": {"embedOptions": {"renderer": "svg"}},
             "config": {
-                "axis": {
-                    "labelColor": "#424242", "titleColor": "#171717",
-                    "labelFontSize": 13, "titleFontSize": 14,
-                    "gridColor": "#e8e8e8", "domainColor": "#cccccc", "tickColor": "#cccccc",
-                },
-                "legend": {"labelColor": "#424242"},
+                "axis": chart_axis_colors(dark),
                 "view": {"stroke": None},
             },
         },
@@ -318,7 +325,7 @@ def show_priorities(mentions, complaints):
     )
 
 
-def show_monthly_themes(counts, review_total):
+def show_monthly_themes(counts, review_total, dark):
     st.html("<h2 class='card-head'>Monthly Review Themes</h2>")
     excluded = review_total - sum(counts.values())
     if excluded:
@@ -347,6 +354,9 @@ def show_monthly_themes(counts, review_total):
     data = [{"Month": m, "Theme": t, "Reviews": counts[m, t]} for m in months for t in selected]
     palette = ["#2468ae", "#b55524", "#21815b", "#8250a3", "#b63d55",
                "#288085", "#866621", "#526ab0", "#806449", "#6755a1"]
+    if dark:
+        palette = ["#7cb6f3", "#f2a974", "#72d4bb", "#bf9df6", "#f491a8",
+                   "#66cede", "#dfc677", "#a0aefe", "#e2aa8a", "#c2b5f3"]
     colors = [palette[i % len(palette)] for i in range(len(selected))]
     st.vega_lite_chart(data, {
         "mark": {"type": "line", "point": True},
@@ -363,8 +373,9 @@ def show_monthly_themes(counts, review_total):
                         (("Month", "ordinal"), ("Theme", "nominal"), ("Reviews", "quantitative"))],
         },
         "height": 230,
-        "config": {"axis": {"labelFontSize": 13, "titleFontSize": 14}},
-    }, width="stretch")
+        "background": "transparent",
+        "config": {"axis": chart_axis_colors(dark), "view": {"stroke": None}},
+    }, width="stretch", theme=None)
     legend = "".join(
         f"<span><span class='dot' style='background:{color}' aria-hidden='true'></span>{esc(theme)}</span>"
         for theme, color in zip(selected, colors)
@@ -409,21 +420,30 @@ if "last_results" not in st.session_state:
 with st.container(
     key="navbar", horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
 ):
-    st.markdown(
+    branding = st.container(key="branding", width="content")
+    with st.container(key="navigation_tabs", width="content"):
+        page = st.segmented_control(
+            "Main navigation",
+            NAV,
+            default=NAV[0],
+            required=True,
+            key="nav",
+            label_visibility="collapsed",
+            wrap=True,
+        )
+    with st.container(key="appearance_control", width="content"):
+        appearance = st.segmented_control(
+            "Appearance", ("Light", "Dark"), default="Light", required=True,
+            key="appearance", label_visibility="collapsed", bind="query-params",
+        )
+    dark_mode = appearance == "Dark"
+    branding.markdown(
         Path(__file__).with_name("theme.html").read_text(encoding="utf-8")
-        + "\n\n<div class='logo'><span class='logo-ic' aria-hidden='true'>i.</span>"
+        + f"\n\n<div class='logo' data-appearance='{ 'dark' if dark_mode else 'light' }'>"
+        "<span class='logo-ic' aria-hidden='true'>i.</span>"
         "<span>Insightify <b>AI</b></span></div>",
         unsafe_allow_html=True,
         width="content",
-    )
-    page = st.segmented_control(
-        "Main navigation",
-        NAV,
-        default=NAV[0],
-        required=True,
-        key="nav",
-        label_visibility="collapsed",
-        wrap=True,
     )
 
 
@@ -540,7 +560,8 @@ elif page == "Dashboard":
             "</section>"
         )
 
-        with st.container(key="card_sentiment"):
+        sentiment_column, aspect_column = st.container(key="dashboard_insights").columns([1.5, 1], gap="medium")
+        with sentiment_column, st.container(key="card_sentiment"):
             st.html("<h2 class='card-head'>Sentiment Distribution</h2>")
             left, right = st.columns([1, 1.3], gap="medium")
             with left:
@@ -550,7 +571,7 @@ elif page == "Dashboard":
                     "Chart type", ("Doughnut", "Bar", "Line"), key="sentiment_chart"
                 )
                 with st.container(key=f"sentiment_{chart_type.lower()}"):
-                    render_sentiment_chart(label_counts, total, chart_type)
+                    render_sentiment_chart(label_counts, total, chart_type, dark_mode)
                 if chart_type == "Line":
                     st.caption("Sentiment categories are ordered from negative to positive.")
 
@@ -561,10 +582,10 @@ elif page == "Dashboard":
             f"<span><span class='dot' style='background:{SENT[s]['dot']}'></span>{sentiment_name(s)}</span>"
             for s in SENTIMENTS
         )
-        with st.container(key="card_aspect"):
-            st.markdown(
-                f"<div class='card-head'>Aspect Analysis<div class='legend'>{legend}</div></div>",
-                unsafe_allow_html=True,
+        with aspect_column, st.container(key="card_aspect"):
+            st.html(
+                "<div class='section-heading'><h2 class='card-head'>Aspect Analysis</h2>"
+                f"<div class='legend'>{legend}</div></div>"
             )
             if by_aspect:
                 rows = ""
@@ -588,12 +609,11 @@ elif page == "Dashboard":
                     unsafe_allow_html=True,
                 )
 
-        with st.container(key="card_priority"):
+        priority_column, themes_column = st.container(key="dashboard_actions").columns([1.5, 1], gap="medium")
+        with priority_column, st.container(key="card_priority"):
             show_priorities(stats.aspect_mentions, stats.aspect_complaints)
-        with st.container(key="card_monthly"):
-            show_monthly_themes(stats.monthly_themes, total)
 
-        with st.container(key="card_themes"):
+        with themes_column, st.container(key="card_themes"):
             st.html("<h2 class='card-head'>Frequent Themes</h2>")
             themes = stats.themes
             if themes:
@@ -611,6 +631,9 @@ elif page == "Dashboard":
                     "<div class='empty'>No themes yet.</div>",
                     unsafe_allow_html=True,
                 )
+
+        with st.container(key="card_monthly"):
+            show_monthly_themes(stats.monthly_themes, total, dark_mode)
 
 # ================================================================ 3. REVIEW HISTORY
 else:
