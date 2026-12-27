@@ -15,7 +15,7 @@ llm_gemini = ChatGoogleGenerativeAI(
     model="gemini-3.5-flash-lite",
     temperature=0,
 )
-# buat jaga-jaga aja simpen Groq, siapa tau butuh
+# Groq is available as an alternative provider.
 llm_groq = ChatGroq(
     model="qwen/qwen3.8-27b",
     temperature=0,
@@ -37,12 +37,12 @@ AspectCategory = Literal[
 ]
 
 
-# masukkan reviewnya (per kalimat)
+# Review input
 class Review(BaseModel):
     text: str = Field(min_length=2, max_length=1000)
 
 
-# analisis aspek
+# Aspect analysis
 class Aspect(BaseModel):
     category: AspectCategory = Field(
         description="The aspect being discussed in the customer review."
@@ -52,7 +52,7 @@ class Aspect(BaseModel):
     )
 
 
-# output analisis AI (model gemini)
+# Structured analysis output
 class Analysis(BaseModel):
     label: Sentiment = Field(
         description="Overall review sentiment: positif, negatif, or netral."
@@ -63,23 +63,23 @@ class Analysis(BaseModel):
         description="Estimated sentiment score from 1 (very negative) to 10 (very positive).",
     )
     theme: str = Field(
-        description="The main topic of the review, expressed as one lowercase Indonesian word."
+        description="The main topic of the review, expressed as one lowercase English word."
     )
     aspects: list[Aspect] = Field(
         description="All relevant aspects mentioned in the review and their individual sentiments."
     )
     suggestion: str = Field(
-        description="Overall fitting and effective suggestion based on the customer feedback."
+        description="A practical recommendation in English based on the customer feedback."
     )
 
 
-# prompt untuk AI nya
+# Analysis prompt
 SYSTEM_PROMPT = (
     "Analyze the customer review given by the user.\n\n"
     "Language rules:\n"
     "- The review may be written in Indonesian or English.\n"
     "- Understand informal language, slang, abbreviations, and mixed-language expressions.\n"
-    "- All text-based output values must be in Bahasa Indonesia.\n\n"
+    "- Write theme and suggestion in English. Use the specified values for label and aspects.\n\n"
     "Return the following information:\n\n"
     "1. label: Overall sentiment. Must be positif, negatif, or netral.\n\n"
     "2. score: Sentiment score from 1 to 10.\n"
@@ -93,11 +93,11 @@ SYSTEM_PROMPT = (
     "   8 = Positive\n"
     "   9 = Very positive\n"
     "   10 = Extremely positive\n\n"
-    "3. theme: The main topic of the review in one lowercase Indonesian word.\n\n"
+    "3. theme: The main topic of the review in one lowercase English word.\n\n"
     "4. aspects: Identify every relevant aspect mentioned in the review "
     "and classify its individual sentiment.\n\n"
     "5. suggestion: Based on the customer's review, make a relevant and effective suggestion of "
-    "what the owner can do to improve.\n\n"
+    "what the owner can do to improve. Write the suggestion in English.\n\n"
     "Available aspect categories:\n"
     "- pengiriman\n"
     "- rasa\n"
@@ -128,7 +128,7 @@ prompt = ChatPromptTemplate.from_messages(
     ]
 )
 
-# workflow nya
+# Analysis workflow
 chain = prompt | llm_gemini.with_structured_output(Analysis)
 
 

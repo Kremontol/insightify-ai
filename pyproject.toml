@@ -16,8 +16,10 @@ dependencies = [
     "langchain-groq>=1.2.1",
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
+    "reportlab>=4.4",
     "requests>=2.34.2",
     "streamlit>=1.68.0",
+    "xlsxwriter>=3.2",
 ]
 
 [project.scripts]
