@@ -15,17 +15,22 @@ from insightify_ai.app.reports import excel_report, pdf_report
 API_URL = "http://127.0.0.1:8000/analyze"
 MAX_REVIEW_LEN = 1000
 HISTORY_PAGE_SIZE = 20
+ANALYSIS_PAGE_SIZE = 10
 
 NAV = ["Analyze Reviews", "Dashboard", "Review History"]
 SENTIMENTS = ["positif", "netral", "negatif"]
 SENT = {
     "positif": {"label": "Positive", "bg": "#e8f7ee", "fg": "#256448", "dot": "#39ad80", "badge": "green"},
-    "netral": {"label": "Neutral", "bg": "#fff6e4", "fg": "#765019", "dot": "#e4ae52", "badge": "orange"},
+    "netral": {"label": "Neutral", "bg": "#fff6e4", "fg": "#765019", "dot": "#e4ae52", "badge": "yellow"},
     "negatif": {"label": "Negative", "bg": "#fff0ef", "fg": "#913e3c", "dot": "#e6817f", "badge": "red"},
 }
 ACCENT = "#0c6759"
 
-st.set_page_config(page_title="Insightify AI", page_icon="🔍", layout="centered")
+st.set_page_config(
+    page_title="Insightify AI",
+    page_icon=Path(__file__).with_name("favicon.svg").read_text(encoding="utf-8"),
+    layout="centered",
+)
 
 
 @st.cache_resource
@@ -142,6 +147,8 @@ def render_sentiment_chart(label_counts: Counter[str], total: int, chart_type: s
         ],
     }
     if chart_type == "Doughnut":
+        # Empty categories should not draw zero-width arcs over the ring.
+        rows = [row for row in rows if row["count"] > 0]
         mark = {
             "type": "arc", "innerRadius": 52, "outerRadius": 76,
             "stroke": "#192638" if dark else "#fff", "strokeWidth": 1.5,
@@ -325,6 +332,16 @@ def show_priorities(mentions, complaints):
     )
 
 
+@st.fragment
+def show_sentiment_controls(label_counts, total, dark):
+    chart_type = st.selectbox("Chart type", ("Doughnut", "Bar", "Line"), key="sentiment_chart")
+    with st.container(key=f"sentiment_{chart_type.lower()}"):
+        render_sentiment_chart(label_counts, total, chart_type, dark)
+    if chart_type == "Line":
+        st.caption("Sentiment categories are ordered from negative to positive.")
+
+
+@st.fragment
 def show_monthly_themes(counts, review_total, dark):
     st.html("<h2 class='card-head'>Monthly Review Themes</h2>")
     excluded = review_total - sum(counts.values())
@@ -413,232 +430,34 @@ def export_rows(keyword, sentiment, themes):
     ]
 
 
-# ---------------------------------------------------------------- navbar
-if "last_results" not in st.session_state:
-    st.session_state["last_results"] = []
-
-with st.container(
-    key="navbar", horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
-):
-    branding = st.container(key="branding", width="content")
-    with st.container(key="navigation_tabs", width="content"):
-        page = st.segmented_control(
-            "Main navigation",
-            NAV,
-            default=NAV[0],
-            required=True,
-            key="nav",
-            label_visibility="collapsed",
-            wrap=True,
-        )
-    with st.container(key="appearance_control", width="content"):
-        appearance = st.segmented_control(
-            "Appearance", ("Light", "Dark"), default="Light", required=True,
-            key="appearance", label_visibility="collapsed", bind="query-params",
-        )
-    dark_mode = appearance == "Dark"
-    branding.markdown(
-        Path(__file__).with_name("theme.html").read_text(encoding="utf-8")
-        + f"\n\n<div class='logo' data-appearance='{ 'dark' if dark_mode else 'light' }'>"
-        "<span class='logo-ic' aria-hidden='true'>i.</span>"
-        "<span>Insightify <b>AI</b></span></div>",
-        unsafe_allow_html=True,
-        width="content",
-    )
-
-
-# ================================================================ 1. REVIEW ANALYSIS
-if page == "Analyze Reviews":
-    page_header(
-        "Review Analysis", "Identify sentiment and key themes, and get recommendations from customer feedback."
-    )
-
-    with st.container(key="review_entry"):
-        entry, example = st.columns([2, 1], gap="medium")
-        with entry, st.container(key="card_input"):
-            st.html("<h2 class='card-head'>Customer Reviews</h2>")
-            mode = st.radio("Input method", ["Paste text", "Import CSV"], horizontal=True)
-            day = st.date_input("Review date", value=date.today(), min_value=date(1900, 1, 1),
-                                help="Used for pasted reviews and missing CSV dates.")
-            entries = []
-            if mode == "Paste text":
-                st.caption(f"One review per line. Up to {MAX_REVIEW_LEN:,} characters per review.")
-                reviews_text = st.text_area(
-                    "Customer reviews", height=145, label_visibility="collapsed",
-                    placeholder="Type or paste customer reviews here…",
-                )
-                entries = [(line.strip(), day.isoformat()) for line in reviews_text.splitlines()
-                           if line.strip() and day]
-            else:
-                upload = st.file_uploader("Upload a UTF-8 CSV with column headers", type=["csv"])
-                if upload and day:
-                    entries = csv_reviews(upload, day)
-            analyze_clicked = st.button("Analyze Reviews", type="primary",
-                                        disabled=not day or (mode == "Import CSV" and not entries))
-
-        with example:
-            if mode == "Import CSV":
-                with st.container(key="csv_example"):
-                    st.html("<h2 class='card-head'>CSV Format</h2>")
-                    st.caption("Choose the review column and an optional date column. Blank dates use the selected review date.")
-                    st.code("review,date\nGreat service,2026-01-12\nSmall portions,2026-02-15", language="text")
-            else:
-                st.html(
-                    "<aside class='review-example' aria-labelledby='review-example-title'>"
-                    "<h2 class='card-head' id='review-example-title'>Example Review</h2>"
-                    "<blockquote>“The food was great, but delivery took too long.”</blockquote>"
-                    "</aside>"
-                )
-
-    if analyze_clicked:
-        if not entries:
-            st.warning("Enter at least one review.")
-        else:
-            results, errors = [], []
-            progress = st.progress(0.0)
-            with st.spinner("Analyzing reviews…"):
-                for i, (line, review_date) in enumerate(entries, start=1):
-                    if len(line) > MAX_REVIEW_LEN:
-                        errors.append(
-                            f"Review #{i} was skipped because it exceeds {MAX_REVIEW_LEN} characters."
-                        )
-                    elif len(line) < 2:
-                        errors.append(f"Review #{i} was skipped because it is too short.")
-                    else:
-                        try:
-                            results.append({"review": line, **call_api(line), "review_date": review_date})
-                        except RuntimeError as e:
-                            errors.append(f"Review #{i}: {e}")
-                    progress.progress(i / len(entries))
-            progress.empty()
-
-            if results:
-                db.save_results(results)
-            st.session_state["last_results"] = results
-            for msg in errors:
-                st.error(msg)
-            if results:
-                review_word = "review" if len(results) == 1 else "reviews"
-                st.success(f"Analyzed and saved {len(results)} {review_word}.")
-
-    for i, r in enumerate(st.session_state["last_results"]):
+@st.fragment
+def show_analysis_results():
+    results = st.session_state["last_results"]
+    last_page = (len(results) + ANALYSIS_PAGE_SIZE - 1) // ANALYSIS_PAGE_SIZE
+    page_number = 1
+    if last_page > 1:
+        page_number = st.selectbox(
+            "Analysis results page", range(1, last_page + 1),
+            format_func=lambda number: f"Page {number} of {last_page}",
+            key="analysis_results_page",
+        ) or 1
+    start = (page_number - 1) * ANALYSIS_PAGE_SIZE
+    end = min(start + ANALYSIS_PAGE_SIZE, len(results))
+    if last_page > 1:
+        st.caption(f"Showing {start + 1:,}–{end:,} of {len(results):,} results")
+    for i, result in enumerate(results[start:end], start):
         with st.container(key=f"card_result_{i}"):
             st.markdown(
                 f"<h2 class='card-head'>Analysis Results</h2>"
-                f"<div class='review-quote'>“{esc(r['review'])}”</div>"
-                + details_html(r),
+                f"<div class='review-quote'>“{esc(result['review'])}”</div>"
+                + details_html(result),
                 unsafe_allow_html=True,
             )
 
-# ================================================================ 2. DASHBOARD
-elif page == "Dashboard":
-    stats = db.load_dashboard_stats()
-    page_header(
-        "Analysis Dashboard", "See sentiment at a glance, track monthly themes, and prioritize recurring issues."
-    )
 
-    if not stats.total:
-        with st.container(key="card_empty"):
-            st.markdown(
-                "<div class='empty'>No data yet. Add your first review in "
-                "<b>Analyze Reviews</b>.</div>",
-                unsafe_allow_html=True,
-            )
-    else:
-        total = stats.total
-        avg_score = stats.average_score
-        label_counts = stats.sentiments
-
-        st.html(
-            "<section class='overview' aria-label='Review overview'>"
-            "<div class='overview-metric'><span class='lbl'>Analyzed Reviews</span>"
-            f"<strong class='val'>{total:,}</strong></div>"
-            "<div class='overview-metric'><span class='lbl'>Average Score</span>"
-            f"<strong class='val'>{avg_score:.1f}<span class='unit'> / 10</span></strong></div>"
-            "<div class='overview-metric overview-positive'><span class='lbl'>Positive Reviews</span>"
-            f"<strong class='val'>{label_counts['positif'] / total:.1%}</strong></div>"
-            "</section>"
-        )
-
-        sentiment_column, aspect_column = st.container(key="dashboard_insights").columns([1.5, 1], gap="medium")
-        with sentiment_column, st.container(key="card_sentiment"):
-            st.html("<h2 class='card-head'>Sentiment Distribution</h2>")
-            left, right = st.columns([1, 1.3], gap="medium")
-            with left:
-                st.html(sentiment_table(label_counts, total))
-            with right, st.container(key="chart_panel"):
-                chart_type = st.selectbox(
-                    "Chart type", ("Doughnut", "Bar", "Line"), key="sentiment_chart"
-                )
-                with st.container(key=f"sentiment_{chart_type.lower()}"):
-                    render_sentiment_chart(label_counts, total, chart_type, dark_mode)
-                if chart_type == "Line":
-                    st.caption("Sentiment categories are ordered from negative to positive.")
-
-        # --- aspect analysis
-        by_aspect = stats.aspects
-
-        legend = "".join(
-            f"<span><span class='dot' style='background:{SENT[s]['dot']}'></span>{sentiment_name(s)}</span>"
-            for s in SENTIMENTS
-        )
-        with aspect_column, st.container(key="card_aspect"):
-            st.html(
-                "<div class='section-heading'><h2 class='card-head'>Aspect Analysis</h2>"
-                f"<div class='legend'>{legend}</div></div>"
-            )
-            if by_aspect:
-                rows = ""
-                for cat, cnt in sorted(
-                    by_aspect.items(), key=lambda kv: (-sum(kv[1].values()), aspect_name(kv[0]))
-                ):
-                    segs = "".join(
-                        f"<div title='{sentiment_name(s)}: {cnt[s]}' style='flex:{cnt[s]};background:{SENT[s]['dot']}'></div>"
-                        for s in SENTIMENTS
-                        if cnt[s]
-                    )
-                    rows += (
-                        f"<div class='asp-row'><div class='asp-name'>{esc(aspect_name(cat))}</div>"
-                        f"<div class='stack'>{segs}</div>"
-                        f"<div class='asp-n'>{sum(cnt.values())} mentions</div></div>"
-                    )
-                st.markdown(rows, unsafe_allow_html=True)
-            else:
-                st.markdown(
-                    "<div class='empty'>No aspect data yet.</div>",
-                    unsafe_allow_html=True,
-                )
-
-        priority_column, themes_column = st.container(key="dashboard_actions").columns([1.5, 1], gap="medium")
-        with priority_column, st.container(key="card_priority"):
-            show_priorities(stats.aspect_mentions, stats.aspect_complaints)
-
-        with themes_column, st.container(key="card_themes"):
-            st.html("<h2 class='card-head'>Frequent Themes</h2>")
-            themes = stats.themes
-            if themes:
-                rows = ""
-                for theme, n in themes.most_common(5):
-                    rows += (
-                        "<div class='list-row'>"
-                        f"<div class='row-main'><div class='row-title'>{esc(theme.capitalize())}</div>"
-                        f"<div class='row-sub'>{round(n / total * 100)}% of all reviews</div></div>"
-                        f"<div class='pill'>{n:,} {'review' if n == 1 else 'reviews'}</div></div>"
-                    )
-                st.markdown(rows, unsafe_allow_html=True)
-            else:
-                st.markdown(
-                    "<div class='empty'>No themes yet.</div>",
-                    unsafe_allow_html=True,
-                )
-
-        with st.container(key="card_monthly"):
-            show_monthly_themes(stats.monthly_themes, total, dark_mode)
-
-# ================================================================ 3. REVIEW HISTORY
-else:
+@st.fragment
+def show_history():
     total_reviews, theme_options = db.history_filter_options()
-    page_header("Review History", "Search and filter analyzed reviews, then export your results to Excel or PDF.")
 
     if not total_reviews:
         with st.container(key="card_empty"):
@@ -710,7 +529,7 @@ else:
                 f":{badge}-badge[{sentiment_name(h['label'])}]  **{h['score']}/10**  ·  "
                 f"{re.sub(r'[^\w ]', '', h['theme'] or '')}  ·  {snippet}"
             )
-            detail = st.expander(label, key=f"history_review_{h['id']}", on_change="rerun")
+            detail = st.expander(label, key=f"history_review_{badge}_{h['id']}", on_change="rerun")
             if detail.open:
                 detail.caption(f"Review date: {h['review_date'] or 'Unknown'}")
                 detail.markdown(
@@ -718,3 +537,232 @@ else:
                     + details_html(h),
                     unsafe_allow_html=True,
                 )
+
+
+# ---------------------------------------------------------------- navbar
+if "last_results" not in st.session_state:
+    st.session_state["last_results"] = []
+
+# Keep links saved when the appearance control used Light and Dark labels.
+legacy_appearance = st.query_params.get("appearance")
+if legacy_appearance in ("Light", "Dark"):
+    st.query_params["appearance"] = "true" if legacy_appearance == "Dark" else "false"
+
+appearance_icons = "<span class='switch-sun'></span><span class='switch-moon'></span>"
+
+with st.container(
+    key="navbar", horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
+):
+    branding = st.container(key="branding", width="content")
+    with st.container(key="navigation_tabs", width="content"):
+        page = st.segmented_control(
+            "Main navigation",
+            NAV,
+            default=NAV[0],
+            required=True,
+            key="nav",
+            label_visibility="collapsed",
+            wrap=True,
+        )
+    with st.container(key="appearance_control", width="content"):
+        st.html(
+            "<span class='appearance-track' aria-hidden='true'>"
+            f"<span class='appearance-hint'>{appearance_icons}</span>"
+            f"<span class='appearance-thumb'>{appearance_icons}</span></span>"
+        )
+        dark_mode = st.toggle(
+            "Dark mode", key="appearance", label_visibility="collapsed", bind="query-params",
+        )
+    branding.markdown(
+        Path(__file__).with_name("theme.html").read_text(encoding="utf-8")
+        + f"\n\n<div class='logo' data-appearance='{ 'dark' if dark_mode else 'light' }'>"
+        "<span class='logo-ic' aria-hidden='true'>i.</span>"
+        "<span>Insightify <b>AI</b></span></div>",
+        unsafe_allow_html=True,
+        width="content",
+    )
+
+
+# ================================================================ 1. REVIEW ANALYSIS
+if page == "Analyze Reviews":
+    page_header(
+        "Review Analysis", "Identify sentiment and key themes, and get recommendations from customer feedback."
+    )
+
+    with st.container(key="review_entry"):
+        entry, example = st.columns([2, 1], gap="medium")
+        with entry, st.container(key="card_input"):
+            st.html("<h2 class='card-head'>Customer Reviews</h2>")
+            mode = st.radio("Input method", ["Paste text", "Import CSV"], horizontal=True)
+            day = st.date_input("Review date", value=date.today(), min_value=date(1900, 1, 1),
+                                help="Used for pasted reviews and missing CSV dates.")
+            entries = []
+            if mode == "Paste text":
+                st.caption(f"One review per line. Up to {MAX_REVIEW_LEN:,} characters per review.")
+                reviews_text = st.text_area(
+                    "Customer reviews", height=145, label_visibility="collapsed",
+                    placeholder="Type or paste customer reviews here…",
+                )
+                entries = [(line.strip(), day.isoformat()) for line in reviews_text.splitlines()
+                           if line.strip() and day]
+            else:
+                upload = st.file_uploader("Upload a CSV File", type=["csv"])
+                if upload and day:
+                    entries = csv_reviews(upload, day)
+            analyze_clicked = st.button("Analyze Reviews", type="primary",
+                                        disabled=not day or (mode == "Import CSV" and not entries))
+
+        with example:
+            if mode == "Import CSV":
+                with st.container(key="csv_example"):
+                    st.html("<h2 class='card-head'>CSV Format</h2>")
+                    st.caption("Choose the review column and an optional date column. Blank dates use the selected review date.")
+                    st.code("review,date\nGreat service,2026-01-12\nSmall portions,2026-02-15", language="text")
+            else:
+                st.html(
+                    "<aside class='review-example' aria-labelledby='review-example-title'>"
+                    "<h2 class='card-head' id='review-example-title'>Example Review</h2>"
+                    "<blockquote>“The food was great, but delivery took too long.”</blockquote>"
+                    "</aside>"
+                )
+
+    if analyze_clicked:
+        if not entries:
+            st.warning("Enter at least one review.")
+        else:
+            results, errors = [], []
+            progress = st.progress(0.0)
+            progress_step = max(1, (len(entries) + 99) // 100)
+            with st.spinner("Analyzing reviews…"):
+                for i, (line, review_date) in enumerate(entries, start=1):
+                    if len(line) > MAX_REVIEW_LEN:
+                        errors.append(
+                            f"Review #{i} was skipped because it exceeds {MAX_REVIEW_LEN} characters."
+                        )
+                    elif len(line) < 2:
+                        errors.append(f"Review #{i} was skipped because it is too short.")
+                    else:
+                        try:
+                            results.append({"review": line, **call_api(line), "review_date": review_date})
+                        except RuntimeError as e:
+                            errors.append(f"Review #{i}: {e}")
+                    if i % progress_step == 0 or i == len(entries):
+                        progress.progress(i / len(entries))
+            progress.empty()
+
+            if results:
+                db.save_results(results)
+            st.session_state["last_results"] = results
+            st.session_state["analysis_results_page"] = 1
+            for msg in errors:
+                st.error(msg)
+            if results:
+                review_word = "review" if len(results) == 1 else "reviews"
+                st.success(f"Analyzed and saved {len(results)} {review_word}.")
+
+    if st.session_state["last_results"]:
+        show_analysis_results()
+
+# ================================================================ 2. DASHBOARD
+elif page == "Dashboard":
+    stats = db.load_dashboard_stats()
+    page_header(
+        "Analysis Dashboard", "See sentiment at a glance, track monthly themes, and prioritize recurring issues."
+    )
+
+    if not stats.total:
+        with st.container(key="card_empty"):
+            st.markdown(
+                "<div class='empty'>No data yet. Add your first review in "
+                "<b>Analyze Reviews</b>.</div>",
+                unsafe_allow_html=True,
+            )
+    else:
+        total = stats.total
+        avg_score = stats.average_score
+        label_counts = stats.sentiments
+
+        st.html(
+            "<section class='overview' aria-label='Review overview'>"
+            "<div class='overview-metric'><span class='lbl'>Analyzed Reviews</span>"
+            f"<strong class='val'>{total:,}</strong></div>"
+            "<div class='overview-metric'><span class='lbl'>Average Score</span>"
+            f"<strong class='val'>{avg_score:.1f}<span class='unit'> / 10</span></strong></div>"
+            "<div class='overview-metric overview-positive'><span class='lbl'>Positive Reviews</span>"
+            f"<strong class='val'>{label_counts['positif'] / total:.1%}</strong></div>"
+            "</section>"
+        )
+
+        sentiment_column, aspect_column = st.container(key="dashboard_insights").columns([1.5, 1], gap="medium")
+        with sentiment_column, st.container(key="card_sentiment"):
+            st.html("<h2 class='card-head'>Sentiment Distribution</h2>")
+            left, right = st.columns([1, 1.3], gap="medium")
+            with left:
+                st.html(sentiment_table(label_counts, total))
+            with right, st.container(key="chart_panel"):
+                show_sentiment_controls(label_counts, total, dark_mode)
+
+        # --- aspect analysis
+        by_aspect = stats.aspects
+
+        legend = "".join(
+            f"<span><span class='dot' style='background:{SENT[s]['dot']}'></span>{sentiment_name(s)}</span>"
+            for s in SENTIMENTS
+        )
+        with aspect_column, st.container(key="card_aspect"):
+            st.html(
+                "<div class='section-heading'><h2 class='card-head'>Aspect Analysis</h2>"
+                f"<div class='legend'>{legend}</div></div>"
+            )
+            if by_aspect:
+                rows = ""
+                for cat, cnt in sorted(
+                    by_aspect.items(), key=lambda kv: (-sum(kv[1].values()), aspect_name(kv[0]))
+                ):
+                    segs = "".join(
+                        f"<div title='{sentiment_name(s)}: {cnt[s]}' style='flex:{cnt[s]};background:{SENT[s]['dot']}'></div>"
+                        for s in SENTIMENTS
+                        if cnt[s]
+                    )
+                    rows += (
+                        f"<div class='asp-row'><div class='asp-name'>{esc(aspect_name(cat))}</div>"
+                        f"<div class='stack'>{segs}</div>"
+                        f"<div class='asp-n'>{sum(cnt.values())} mentions</div></div>"
+                    )
+                st.markdown(rows, unsafe_allow_html=True)
+            else:
+                st.markdown(
+                    "<div class='empty'>No aspect data yet.</div>",
+                    unsafe_allow_html=True,
+                )
+
+        priority_column, themes_column = st.container(key="dashboard_actions").columns([1.5, 1], gap="medium")
+        with priority_column, st.container(key="card_priority"):
+            show_priorities(stats.aspect_mentions, stats.aspect_complaints)
+
+        with themes_column, st.container(key="card_themes"):
+            st.html("<h2 class='card-head'>Frequent Themes</h2>")
+            themes = stats.themes
+            if themes:
+                rows = ""
+                for theme, n in themes.most_common(5):
+                    rows += (
+                        "<div class='list-row'>"
+                        f"<div class='row-main'><div class='row-title'>{esc(theme.capitalize())}</div>"
+                        f"<div class='row-sub'>{round(n / total * 100)}% of all reviews</div></div>"
+                        f"<div class='pill'>{n:,} {'review' if n == 1 else 'reviews'}</div></div>"
+                    )
+                st.markdown(rows, unsafe_allow_html=True)
+            else:
+                st.markdown(
+                    "<div class='empty'>No themes yet.</div>",
+                    unsafe_allow_html=True,
+                )
+
+        with st.container(key="card_monthly"):
+            show_monthly_themes(stats.monthly_themes, total, dark_mode)
+
+# ================================================================ 3. REVIEW HISTORY
+else:
+    page_header("Review History", "Search and filter analyzed reviews, then export your results to Excel or PDF.")
+    show_history()

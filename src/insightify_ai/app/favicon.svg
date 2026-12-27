@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32">
+  <style>
+    .tile { fill: #171717; }
+    .glyph { fill: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #ffffff; }
+      .glyph { fill: #171717; }
+    }
+  </style>
+  <rect class="tile" width="32" height="32" rx="4"/>
+  <g class="glyph">
+    <circle cx="12.2" cy="8.8" r="2"/>
+    <path d="M8.6 13.4 14.2 12.7V22h2v1.4H8.6V22h1.9v-6.9l-1.9-.4z"/>
+    <circle cx="21.2" cy="21.6" r="2.1"/>
+  </g>
+</svg>
